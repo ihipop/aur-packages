@@ -124,18 +124,14 @@ jobs:
             echo "Changes detected in ${{ matrix.package.path }}."
             echo "sync=true" >> $GITHUB_OUTPUT
             
-            # 使用更健壮的方式从原始事件 JSON 文件解析提交信息
-            echo "Debug: Searching commits for path [${{ matrix.package.path }}]"
-            echo "Debug: All files in event commits:"
-            jq -r '.commits // [] | .[] | ((.added // []) + (.modified // []) + (.removed // []))[]' "$GITHUB_EVENT_PATH" | sort -u
-            
-            mapfile -t COMMIT_LIST < <(jq -r '
-              .commits // [] | .[] | 
-              select(
-                any(((.added // []) + (.modified // []) + (.removed // []))[]; startswith("${{ matrix.package.path }}"))
-              ) | 
-              "\(.id[:7]) \(.message | split("\n")[0])"
-            ' "$GITHUB_EVENT_PATH" | sort -u)
+            # 使用 git log 按包目录提取本次 push 的真实提交信息（不依赖 event.json 的文件清单字段）
+            BEFORE=$(jq -r '.before // ""' "$GITHUB_EVENT_PATH")
+            AFTER=$(jq -r '.after // "HEAD"' "$GITHUB_EVENT_PATH")
+            if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+              mapfile -t COMMIT_LIST < <(git log --reverse --format='%h %s' "${BEFORE}..${AFTER}" -- "${{ matrix.package.path }}")
+            else
+              mapfile -t COMMIT_LIST < <(git log -n 1 --format='%h %s' "${AFTER}" -- "${{ matrix.package.path }}")
+            fi
             
             COUNT=${#COMMIT_LIST[@]}
             
